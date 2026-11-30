@@ -278,7 +278,7 @@ def test_session_kitty_overrides_default_binds_all_keys_and_clipboard_read() -> 
     assert [o for o in overrides if o.startswith("map ")] == [
         f"map ctrl+v kitten {_paste_kitten_path()}",
         f"map ctrl+shift+v kitten {_paste_kitten_path()}",
-        f"map ctrl+shift+o kitten hints --customize-processing {_hints_kitten_path()}",
+        f"map ctrl+shift+o kitten {_open_selection_kitten_path()}",
     ]
     assert overrides[-1] == "clipboard_control write-clipboard write-primary read-clipboard read-primary"
 
@@ -286,7 +286,7 @@ def test_session_kitty_overrides_default_binds_all_keys_and_clipboard_read() -> 
 def test_session_kitty_overrides_honors_custom_paste_key_list() -> None:
     overrides = session_kitty_overrides(HopConfig(paste_keys=("ctrl+y", "f2")))
 
-    assert [o for o in overrides if "kitten hints" not in o and o.startswith("map ")] == [
+    assert [o for o in overrides if "open_selection" not in o and o.startswith("map ")] == [
         f"map ctrl+y kitten {_paste_kitten_path()}",
         f"map f2 kitten {_paste_kitten_path()}",
     ]
@@ -295,9 +295,9 @@ def test_session_kitty_overrides_honors_custom_paste_key_list() -> None:
 def test_session_kitty_overrides_honors_custom_open_selection_key_list() -> None:
     overrides = session_kitty_overrides(HopConfig(open_selection_keys=("ctrl+shift+p", "f3")))
 
-    assert [o for o in overrides if "kitten hints" in o] == [
-        f"map ctrl+shift+p kitten hints --customize-processing {_hints_kitten_path()}",
-        f"map f3 kitten hints --customize-processing {_hints_kitten_path()}",
+    assert [o for o in overrides if "open_selection" in o] == [
+        f"map ctrl+shift+p kitten {_open_selection_kitten_path()}",
+        f"map f3 kitten {_open_selection_kitten_path()}",
     ]
 
 
@@ -320,10 +320,10 @@ def _paste_kitten_path() -> Path:
     return Path(hop.__file__).parent / "kitten" / "paste" / "main.py"
 
 
-def _hints_kitten_path() -> Path:
+def _open_selection_kitten_path() -> Path:
     import hop
 
-    return Path(hop.__file__).parent / "kitten" / "hints" / "main.py"
+    return Path(hop.__file__).parent / "kitten" / "open_selection" / "main.py"
 
 
 def _cmd_events_watcher_override() -> str:
@@ -1246,129 +1246,6 @@ def test_is_alive_returns_false_when_session_socket_is_unreachable() -> None:
     adapter = KittyRemoteControlAdapter(transport_factory=factory, launcher=StubLauncher())
 
     assert adapter.is_alive(build_session()) is False
-
-
-# --- get_focused_window_cwd ----------------------------------------------
-
-
-def _focused_window_payload(
-    *,
-    cwd: str | None = None,
-    kitty_id: int = 17,
-) -> dict[str, object]:
-    focused: dict[str, object] = {"id": kitty_id, "is_focused": True}
-    if cwd is not None:
-        focused["cwd"] = cwd
-    return {
-        "ok": True,
-        "data": [
-            {
-                "tabs": [
-                    {
-                        "windows": [
-                            {
-                                "id": kitty_id - 1,
-                                "is_focused": False,
-                                "cwd": "/somewhere/else",
-                            },
-                            focused,
-                        ]
-                    }
-                ]
-            }
-        ],
-    }
-
-
-def test_get_focused_window_cwd_returns_cwd_of_focused_window() -> None:
-    from hop.kitty import get_focused_window_cwd
-
-    factory = StubKittyFactory([_focused_window_payload(cwd="/home/me/projects/foo/src")])
-
-    cwd = get_focused_window_cwd("demo", transport_factory=factory)
-
-    assert cwd == Path("/home/me/projects/foo/src")
-    assert factory.calls == [(SESSION_SOCKET, "ls", {"output_format": "json"})]
-
-
-def test_get_focused_window_cwd_returns_none_when_no_window_is_focused() -> None:
-    from hop.kitty import get_focused_window_cwd
-
-    factory = StubKittyFactory(
-        [
-            {
-                "ok": True,
-                "data": [
-                    {
-                        "tabs": [
-                            {
-                                "windows": [
-                                    {"id": 17, "is_focused": False, "cwd": "/x"},
-                                ]
-                            }
-                        ]
-                    }
-                ],
-            }
-        ]
-    )
-
-    assert get_focused_window_cwd("demo", transport_factory=factory) is None
-
-
-def test_get_focused_window_cwd_returns_none_on_ipc_failure() -> None:
-    from hop.kitty import get_focused_window_cwd
-
-    factory = StubKittyFactory([KittyConnectionError("Could not talk to Kitty")])
-
-    assert get_focused_window_cwd("demo", transport_factory=factory) is None
-
-
-def test_get_focused_window_cwd_returns_none_when_payload_is_not_a_list() -> None:
-    from hop.kitty import get_focused_window_cwd
-
-    # Kitty's ls normally returns a list at the top level; a malformed
-    # response (here: a bare dict) is a defensive guard against future
-    # kitty changes — we'd rather fall back than crash the kitten.
-    factory = StubKittyFactory([{"ok": True, "data": {"unexpected": True}}])
-
-    assert get_focused_window_cwd("demo", transport_factory=factory) is None
-
-
-def test_get_focused_window_cwd_skips_malformed_entries() -> None:
-    from hop.kitty import get_focused_window_cwd
-
-    factory = StubKittyFactory(
-        [
-            {
-                "ok": True,
-                "data": [
-                    "not a mapping",
-                    {"tabs": ["bad tab"]},
-                    {
-                        "tabs": [
-                            {
-                                "windows": [
-                                    "bad window",
-                                    {"id": 42, "is_focused": True, "cwd": "/right/place"},
-                                ]
-                            }
-                        ]
-                    },
-                ],
-            }
-        ]
-    )
-
-    assert get_focused_window_cwd("demo", transport_factory=factory) == Path("/right/place")
-
-
-def test_get_focused_window_cwd_returns_none_when_focused_window_has_no_cwd() -> None:
-    from hop.kitty import get_focused_window_cwd
-
-    factory = StubKittyFactory([_focused_window_payload(cwd=None)])
-
-    assert get_focused_window_cwd("demo", transport_factory=factory) is None
 
 
 def _hop_role_window(window_id: int, role: str, workspace_name: str) -> SwayWindow:

@@ -10,6 +10,7 @@ from typing import Any
 from hop.app import build_kitten_services
 from hop.commands.open_selection import open_selection_in_window
 from hop.errors import HopError
+from hop.window_cwd import WindowCwd
 
 LOGGER_NAME = "hop.open_selection"
 
@@ -37,7 +38,7 @@ def configure_logger() -> logging.Logger:
 def dispatch_selected_match(
     selection: str,
     *,
-    source_cwd: str | None,
+    window_cwd: WindowCwd,
     listen_on: str | None,
     boss: Any,
 ) -> None:
@@ -49,7 +50,7 @@ def dispatch_selected_match(
     try:
         open_selection_in_window(
             selection,
-            source_cwd=source_cwd,
+            window_cwd=window_cwd,
             listen_on=listen_on,
             neovim=services.neovim,
             browser=services.browser,

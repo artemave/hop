@@ -24,7 +24,8 @@ from hop.window_position import apply_sticky_position
 # Absolute paths to the bundled kittens, baked into the ``map <key> kitten …``
 # overrides hop injects at session bootstrap. Same values ``hop path`` prints.
 _PASTE_KITTEN_PATH = Path(hop.__file__).parent / "kitten" / "paste" / "main.py"
-_HINTS_KITTEN_PATH = Path(hop.__file__).parent / "kitten" / "hints" / "main.py"
+_OPEN_SELECTION_KITTEN_PATH = Path(hop.__file__).parent / "kitten" / "open_selection" / "main.py"
+HINTS_KITTEN_PATH = Path(hop.__file__).parent / "kitten" / "hints" / "main.py"
 # kitty watcher that logs shell command start/stop events for ``hop wait``.
 _CMD_EVENTS_WATCHER_PATH = Path(hop.__file__).parent / "kitten" / "cmd_events" / "main.py"
 # kitty watcher that turns visible-output targets under the mouse into hyperlinks.
@@ -42,7 +43,7 @@ def session_kitty_overrides(config: HopConfig) -> tuple[str, ...]:
 
     - one ``map <key> kitten <paste-kitten>`` per ``[keys].paste`` entry
       (default ctrl+v / ctrl+shift+v);
-    - one ``map <key> kitten hints --customize-processing <hints-kitten>`` per
+    - one ``map <key> kitten <open-selection-kitten>`` per
       ``[keys].open_selection`` entry (default ctrl+shift+o);
     - a ``clipboard_control`` read override unless ``[clipboard].allow_read``
       is ``false``.
@@ -56,9 +57,7 @@ def session_kitty_overrides(config: HopConfig) -> tuple[str, ...]:
     open_selection_keys = (
         config.open_selection_keys if config.open_selection_keys is not None else _DEFAULT_OPEN_SELECTION_KEYS
     )
-    overrides.extend(
-        f"map {key} kitten hints --customize-processing {_HINTS_KITTEN_PATH}" for key in open_selection_keys
-    )
+    overrides.extend(f"map {key} kitten {_OPEN_SELECTION_KITTEN_PATH}" for key in open_selection_keys)
     if config.clipboard_allow_read is not False:
         overrides.append(_CLIPBOARD_CONTROL_ALLOW_READ)
     return tuple(overrides)
@@ -160,46 +159,6 @@ def session_name_from_listen_on(listen_on: str) -> str | None:
     if not name.startswith(SESSION_SOCKET_FILENAME_PREFIX) or not name.endswith(SESSION_SOCKET_FILENAME_SUFFIX):
         return None
     return name[len(SESSION_SOCKET_FILENAME_PREFIX) : -len(SESSION_SOCKET_FILENAME_SUFFIX)]
-
-
-def get_focused_window_cwd(
-    session_name: str,
-    *,
-    transport_factory: "TransportFactory | None" = None,
-) -> Path | None:
-    """Return the focused window's cwd for a hop session, as kitty's ``ls``
-    reports it: the cwd of the process kitty launched in the window. On the
-    host that's the shell, so it follows ``cd``; for a container or ssh
-    backend it's the host-side ``podman exec``/``ssh``, which never leaves
-    the launch directory.
-
-    Returns ``None`` on any IPC failure or when no window is focused.
-    """
-
-    addr = session_socket_address(session_name)
-    factory = transport_factory or _default_transport_factory
-    transport = factory(addr)
-    try:
-        response = transport.send_command("ls", {"output_format": "json"})
-    except (KittyConnectionError, KittyCommandError):
-        return None
-    payload = _coerce_response_data(response)
-    if not isinstance(payload, list):
-        return None
-
-    for os_window in cast(list[Any], payload):
-        if not isinstance(os_window, Mapping):
-            continue
-        for tab in cast(Any, os_window).get("tabs", ()):
-            if not isinstance(tab, Mapping):
-                continue
-            for window_entry in cast(Any, tab).get("windows", ()):
-                if not isinstance(window_entry, Mapping):
-                    continue
-                if not cast(Any, window_entry).get("is_focused"):
-                    continue
-                return _path_from_text(_window_cwd_text(cast(Any, window_entry)))
-    return None
 
 
 class KittyAdapterSwayAdapter(Protocol):

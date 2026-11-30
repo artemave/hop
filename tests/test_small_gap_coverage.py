@@ -9,6 +9,7 @@ from hop.targets import (
     SyntacticRailsRefTarget,
     parse_visible_output_target,
 )
+from hop.window_cwd import WindowCwd
 
 
 class StubNeovimAdapter:
@@ -27,11 +28,11 @@ class StubBrowserAdapter:
         self.urls.append(url)
 
 
-def test_open_selection_ignores_missing_source_cwd() -> None:
+def test_open_selection_ignores_missing_window_cwd() -> None:
     assert (
         open_selection_in_window(
             "README.md",
-            source_cwd=None,
+            window_cwd=WindowCwd(),
             listen_on="unix:@hop-demo",
             neovim=StubNeovimAdapter(),
             browser=StubBrowserAdapter(),
@@ -47,7 +48,7 @@ def test_open_selection_ignores_invocation_outside_a_hop_session_kitty(tmp_path:
     assert (
         open_selection_in_window(
             "README.md",
-            source_cwd=tmp_path,
+            window_cwd=WindowCwd(process=str(tmp_path)),
             listen_on="",
             neovim=StubNeovimAdapter(),
             browser=StubBrowserAdapter(),
@@ -64,7 +65,7 @@ def test_open_selection_ignores_session_without_recorded_state(tmp_path: Path) -
     assert (
         open_selection_in_window(
             "README.md",
-            source_cwd=tmp_path,
+            window_cwd=WindowCwd(process=str(tmp_path)),
             listen_on=listen_on,
             neovim=StubNeovimAdapter(),
             browser=StubBrowserAdapter(),
@@ -78,7 +79,7 @@ def test_open_selection_returns_none_when_target_does_not_resolve(tmp_path: Path
     assert (
         open_selection_in_window(
             "   ",
-            source_cwd=tmp_path,
+            window_cwd=WindowCwd(process=str(tmp_path)),
             listen_on="unix:@hop-demo",
             neovim=StubNeovimAdapter(),
             browser=StubBrowserAdapter(),

@@ -24,13 +24,19 @@ if "kitty.fast_data_types" in sys.modules:
     for _hop_module in [n for n in list(sys.modules) if n == "hop" or n.startswith("hop.")]:
         sys.modules.pop(_hop_module, None)
 
-from hop.focused import paths_exist as focused_paths_exist  # noqa: E402
+from hop.focused import session_paths_exist  # noqa: E402
 from hop.kitten.dispatch import configure_logger, dispatch_selected_match  # noqa: E402
 from hop.targets import existing_visible_output_targets  # noqa: E402
+from hop.window_cwd import WindowCwd  # noqa: E402
 
 
 def mark(text: Any, args: Any, Mark: Any, extra_cli_args: Any, *unused_args: Any) -> Any:
-    for index, match in enumerate(existing_visible_output_targets(text, focused_paths_exist)):
+    session_name, window_cwd_arg = extra_cli_args
+    window_cwd = WindowCwd.from_kitten_arg(window_cwd_arg)
+    targets = existing_visible_output_targets(
+        text, lambda candidates: session_paths_exist(candidates, session_name=session_name, window_cwd=window_cwd)
+    )
+    for index, match in enumerate(targets):
         yield Mark(index, match.start, match.end, match.selection, {})
 
 
@@ -42,29 +48,17 @@ def handle_result(  # noqa: PLR0913
     extra_cli_args: Any,
     *unused_args: Any,
 ) -> None:
-    # The kitten is *already running inside* the kitty boss process, so resolve
-    # the source window directly from boss.window_id_map. Using kitty remote
-    # control to talk to ourselves is fragile: KITTY_LISTEN_ON in the boss can
-    # leak in from a parent kitty, and boss.listening_on can disagree with the
-    # kitty instance whose window-id namespace target_window_id belongs to.
     log = configure_logger()
-    listen_on = getattr(boss, "listening_on", None) or None
-    window_map = getattr(boss, "window_id_map", None)
-    window = window_map.get(target_window_id) if window_map is not None else None
-    source_cwd = getattr(window, "cwd_of_child", None) if window is not None else None
-    log.info(
-        "handle_result: target_window_id=%s known=%s cwd=%r listen_on=%r",
-        target_window_id,
-        window is not None,
-        source_cwd,
-        listen_on,
-    )
+    listen_on = boss.listening_on or None
+    _session_name, window_cwd_arg = extra_cli_args
+    window_cwd = WindowCwd.from_kitten_arg(window_cwd_arg)
+    log.info("handle_result: cwd=%r listen_on=%r", window_cwd, listen_on)
     for matched_text in data.get("match", ()):
         if not matched_text:
             continue
         dispatch_selected_match(
             matched_text,
-            source_cwd=source_cwd,
+            window_cwd=window_cwd,
             listen_on=listen_on,
             boss=boss,
         )

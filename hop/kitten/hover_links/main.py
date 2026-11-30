@@ -72,6 +72,7 @@ from hop.kitty import session_name_from_listen_on  # noqa: E402
 from hop.link_preview import LinkCard  # noqa: E402
 from hop.sway import SwayIpcAdapter, SwayWindowPlacement  # noqa: E402
 from hop.targets import SyntacticUrlTarget, parse_visible_output_target  # noqa: E402
+from hop.window_cwd import WindowCwd  # noqa: E402
 
 PREVIEW_IDLE_SECONDS = 0.3
 LINK_CARD_TTL_SECONDS = 300.0
@@ -87,12 +88,12 @@ kitten_exe = cast("Callable[[], str]", _kitty_kitten_exe)
 launch = cast("Callable[[Any, Any, list[str]], Any]", _kitty_launch)
 
 _existence = PathExistence(
-    lambda candidates, session_name, source_cwd: session_paths_exist(
-        candidates, session_name=session_name, source_cwd=source_cwd
+    lambda candidates, session_name, window_cwd: session_paths_exist(
+        candidates, session_name=session_name, window_cwd=window_cwd
     )
 )
 _viewports: dict[int, ViewportLinks] = {}
-_screen_texts: dict[int, tuple[str | None, tuple[tuple[str, bool], ...]]] = {}
+_screen_texts: dict[int, tuple[WindowCwd, tuple[tuple[str, bool], ...]]] = {}
 _hovered_rows: dict[int, int] = {}
 
 _UNREAD: Any = object()
@@ -145,8 +146,8 @@ def _show_viewport(boss: Any, window: Any) -> None:
     for y in range(screen.lines):
         line = screen.visual_line(y)
         texts.append((str(line), line.last_char_has_wrapped_flag()))
-    source_cwd = window.cwd_of_child
-    screen_text = (source_cwd, tuple(texts))
+    window_cwd = WindowCwd.of(window)
+    screen_text = (window_cwd, tuple(texts))
     if _screen_texts.get(window.id) == screen_text:
         return
     _screen_texts[window.id] = screen_text
@@ -155,7 +156,7 @@ def _show_viewport(boss: Any, window: Any) -> None:
     viewport.show(
         viewport_lines(rows),
         session_name=session_name,
-        source_cwd=source_cwd,
+        window_cwd=window_cwd,
     )
 
 
@@ -202,7 +203,7 @@ def _update_preview(boss: Any, window: Any) -> None:
         else:
             session_name = session_name_from_listen_on(boss.listening_on)
             assert session_name is not None
-            preview = session_file_preview(selection, session_name=session_name, source_cwd=window.cwd_of_child)
+            preview = session_file_preview(selection, session_name=session_name, window_cwd=WindowCwd.of(window))
             _preview_loaded = _placed(boss, window, preview)
     if _preview_panel is None:
         _restart_preview_timer(boss)
@@ -350,7 +351,7 @@ def _want_preview(boss: Any, wanted: tuple[int, str] | None) -> None:
 
 
 def _open(boss: Any, window: Any, selection: str) -> None:
-    dispatch_selected_match(selection, source_cwd=window.cwd_of_child, listen_on=boss.listening_on, boss=boss)
+    dispatch_selected_match(selection, window_cwd=WindowCwd.of(window), listen_on=boss.listening_on, boss=boss)
 
 
 _ACTIONS: dict[str, Callable[[Any, Any, str], None]] = {OPEN_ACTION: _open}

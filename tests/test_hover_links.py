@@ -21,6 +21,7 @@ from hop.hover_links import (
     parse_hop_url,
     viewport_lines,
 )
+from hop.window_cwd import WindowCwd
 
 
 class KittyLikeLine:
@@ -75,17 +76,17 @@ def draw(text: str, columns: int = 40, *, soft_wrap: bool = True) -> list[Row]:
 class PathsExist:
     def __init__(self, existing: set[str]) -> None:
         self.existing = existing
-        self.calls: list[tuple[list[str], str, str | None]] = []
+        self.calls: list[tuple[list[str], str, WindowCwd]] = []
 
-    def __call__(self, candidates: list[str], session_name: str, source_cwd: str | None) -> set[str]:
-        self.calls.append((candidates, session_name, source_cwd))
+    def __call__(self, candidates: list[str], session_name: str, window_cwd: WindowCwd) -> set[str]:
+        self.calls.append((candidates, session_name, window_cwd))
         return set(candidates) & self.existing
 
 
-def show(viewport: ViewportLinks, *lines: list[Row], source_cwd: str | None = None) -> None:
+def show(viewport: ViewportLinks, *lines: list[Row], window_cwd: WindowCwd = WindowCwd()) -> None:
     """Show a viewport made of ``lines``, each a logical line's rows."""
 
-    viewport.show(viewport_lines([row for line in lines for row in line]), session_name="demo", source_cwd=source_cwd)
+    viewport.show(viewport_lines([row for line in lines for row in line]), session_name="demo", window_cwd=window_cwd)
 
 
 def resolved_links(existing: set[str], rows: list[Row]) -> list[HoverLink]:
@@ -149,14 +150,14 @@ def test_showing_a_viewport_looks_up_the_links_of_each_line() -> None:
     first = draw("app.rb gone.rb https://example.com")
     second = draw("lib.rb")
 
-    show(viewport, first, second, source_cwd="/work")
+    show(viewport, first, second, window_cwd=WindowCwd(process="/work"))
 
     assert viewport.links_for(first) == [
         HoverLink("app.rb", (CellRange(0, 0, 5),)),
         HoverLink("https://example.com", (CellRange(0, 15, 33),)),
     ]
     assert viewport.links_for(second) == [HoverLink("lib.rb", (CellRange(0, 0, 5),))]
-    assert paths_exist.calls == [(["app.rb", "gone.rb", "lib.rb"], "demo", "/work")]
+    assert paths_exist.calls == [(["app.rb", "gone.rb", "lib.rb"], "demo", WindowCwd(process="/work"))]
 
 
 def test_link_columns_account_for_wide_characters() -> None:
@@ -206,14 +207,14 @@ def test_the_same_viewport_is_looked_up_again_for_another_cwd() -> None:
     paths_exist = PathsExist(set())
     viewport = ViewportLinks(PathExistence(paths_exist))
 
-    show(viewport, draw("app.rb"), source_cwd="/a")
-    show(viewport, draw("app.rb"), source_cwd="/b")
+    show(viewport, draw("app.rb"), window_cwd=WindowCwd(process="/a"))
+    show(viewport, draw("app.rb"), window_cwd=WindowCwd(process="/b"))
 
-    assert [call[2] for call in paths_exist.calls] == ["/a", "/b"]
+    assert [call[2] for call in paths_exist.calls] == [WindowCwd(process="/a"), WindowCwd(process="/b")]
 
 
 def test_a_failed_lookup_is_logged_and_settles_as_no_links(caplog: pytest.LogCaptureFixture) -> None:
-    def failing_paths_exist(candidates: list[str], session_name: str, source_cwd: str | None) -> set[str]:
+    def failing_paths_exist(candidates: list[str], session_name: str, window_cwd: WindowCwd) -> set[str]:
         raise RuntimeError("ssh master gone")
 
     viewport = ViewportLinks(PathExistence(failing_paths_exist))
@@ -239,8 +240,8 @@ def test_existence_only_asks_about_paths_it_has_not_checked() -> None:
     paths_exist = PathsExist({"a.rb"})
     existence = PathExistence(paths_exist)
 
-    assert existence.existing(["a.rb", "b.rb"], "demo", None) == {"a.rb"}
-    assert existence.existing(["a.rb", "b.rb", "c.rb"], "demo", None) == {"a.rb"}
+    assert existence.existing(["a.rb", "b.rb"], "demo", WindowCwd()) == {"a.rb"}
+    assert existence.existing(["a.rb", "b.rb", "c.rb"], "demo", WindowCwd()) == {"a.rb"}
 
     assert [call[0] for call in paths_exist.calls] == [["a.rb", "b.rb"], ["c.rb"]]
 
@@ -249,9 +250,9 @@ def test_existence_is_remembered_per_session_and_cwd() -> None:
     paths_exist = PathsExist(set())
     existence = PathExistence(paths_exist)
 
-    existence.existing(["a.rb"], "demo", "/a")
-    existence.existing(["a.rb"], "demo", "/b")
-    existence.existing(["a.rb"], "other", "/a")
+    existence.existing(["a.rb"], "demo", WindowCwd(process="/a"))
+    existence.existing(["a.rb"], "demo", WindowCwd(process="/a", reported="/a/sub"))
+    existence.existing(["a.rb"], "other", WindowCwd(process="/a"))
 
     assert len(paths_exist.calls) == 3
 
@@ -260,25 +261,25 @@ def test_existence_is_checked_again_once_it_expires() -> None:
     paths_exist = PathsExist(set())
     clock = Clock()
     existence = PathExistence(paths_exist, clock=clock)
-    existence.existing(["a.rb"], "demo", None)
+    existence.existing(["a.rb"], "demo", WindowCwd())
 
     clock.now = EXISTENCE_TTL_SECONDS - 1
-    existence.existing(["a.rb"], "demo", None)
+    existence.existing(["a.rb"], "demo", WindowCwd())
     assert len(paths_exist.calls) == 1
 
     clock.now = EXISTENCE_TTL_SECONDS
     paths_exist.existing = {"a.rb"}
-    assert existence.existing(["a.rb"], "demo", None) == {"a.rb"}
+    assert existence.existing(["a.rb"], "demo", WindowCwd()) == {"a.rb"}
     assert len(paths_exist.calls) == 2
 
 
 def test_existence_starts_over_once_full() -> None:
     paths_exist = PathsExist(set())
     existence = PathExistence(paths_exist)
-    existence.existing([f"file-{index}" for index in range(MAX_CACHED_PATHS)], "demo", None)
+    existence.existing([f"file-{index}" for index in range(MAX_CACHED_PATHS)], "demo", WindowCwd())
 
-    existence.existing(["one-more"], "demo", None)
-    existence.existing(["file-0"], "demo", None)
+    existence.existing(["one-more"], "demo", WindowCwd())
+    existence.existing(["file-0"], "demo", WindowCwd())
 
     assert [call[0] for call in paths_exist.calls[1:]] == [["one-more"], ["file-0"]]
 

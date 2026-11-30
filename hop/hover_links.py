@@ -15,6 +15,7 @@ from typing import Callable, Protocol, Sequence
 from urllib.parse import quote, unquote
 
 from hop.targets import VisibleOutputMatch, existing_visible_output_targets_per_text
+from hop.window_cwd import WindowCwd
 
 HOP_URL_PREFIX = "hop://"
 OPEN_ACTION = "open"
@@ -23,7 +24,7 @@ EXISTENCE_TTL_SECONDS = 30.0
 
 logger = logging.getLogger("hop.hover_links")
 
-SessionPathsExist = Callable[[list[str], str, str | None], set[str]]
+SessionPathsExist = Callable[[list[str], str, WindowCwd], set[str]]
 
 
 class KittyLine(Protocol):
@@ -223,7 +224,7 @@ def _clear_id(ids: list[list[int]], hyperlink_id: int) -> list[LinkPaint]:
     return paints
 
 
-_PathKey = tuple[str, str | None, str]
+_PathKey = tuple[str, WindowCwd, str]
 
 
 class PathExistence:
@@ -245,23 +246,23 @@ class PathExistence:
         self._clock = clock
         self._known: dict[_PathKey, tuple[bool, float]] = {}
 
-    def existing(self, candidates: list[str], session_name: str, source_cwd: str | None) -> set[str]:
+    def existing(self, candidates: list[str], session_name: str, window_cwd: WindowCwd) -> set[str]:
         now = self._clock()
         known: dict[str, bool] = {}
         for candidate in candidates:
-            entry = self._known.get((session_name, source_cwd, candidate))
+            entry = self._known.get((session_name, window_cwd, candidate))
             if entry is not None and now - entry[1] < self._ttl:
                 known[candidate] = entry[0]
         unknown = [candidate for candidate in candidates if candidate not in known]
-        found: set[str] = self._paths_exist(unknown, session_name, source_cwd) if unknown else set()
+        found: set[str] = self._paths_exist(unknown, session_name, window_cwd) if unknown else set()
         if len(self._known) + len(unknown) > MAX_CACHED_PATHS:
             self._known.clear()
         for candidate in unknown:
-            self._known[(session_name, source_cwd, candidate)] = (candidate in found, now)
+            self._known[(session_name, window_cwd, candidate)] = (candidate in found, now)
         return {candidate for candidate, exists in known.items() if exists} | found
 
 
-_ViewportKey = tuple[str, str | None, tuple[str, ...]]
+_ViewportKey = tuple[str, WindowCwd, tuple[str, ...]]
 
 
 class ViewportLinks:
@@ -276,8 +277,8 @@ class ViewportLinks:
         self._shown: _ViewportKey | None = None
         self._resolved: dict[str, list[VisibleOutputMatch]] = {}
 
-    def show(self, lines: Sequence[str], *, session_name: str, source_cwd: str | None) -> None:
-        key = (session_name, source_cwd, tuple(lines))
+    def show(self, lines: Sequence[str], *, session_name: str, window_cwd: WindowCwd) -> None:
+        key = (session_name, window_cwd, tuple(lines))
         if key == self._shown:
             return
         self._shown = key
@@ -297,10 +298,10 @@ class ViewportLinks:
         ]
 
     def _resolve(self, key: _ViewportKey) -> dict[str, list[VisibleOutputMatch]]:
-        session_name, source_cwd, lines = key
+        session_name, window_cwd, lines = key
         try:
             per_line = existing_visible_output_targets_per_text(
-                lines, lambda candidates: self._existence.existing(candidates, session_name, source_cwd)
+                lines, lambda candidates: self._existence.existing(candidates, session_name, window_cwd)
             )
         except Exception:
             # Settling as "no links" keeps a dead backend (e.g. a gone ssh

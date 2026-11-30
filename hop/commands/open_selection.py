@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 from typing import Callable
 
 from hop.backends import CommandBackend, SessionBackend
@@ -17,6 +16,7 @@ from hop.targets import (
     parse_visible_output_target,
     resolve_target,
 )
+from hop.window_cwd import WindowCwd
 
 logger = logging.getLogger("hop.open_selection")
 
@@ -26,7 +26,7 @@ _BUILTIN_HOST_BACKEND = CommandBackend(name="host", interactive_prefix="", nonin
 def open_selection_in_window(
     selection: str,
     *,
-    source_cwd: Path | str | None,
+    window_cwd: WindowCwd,
     listen_on: str | None,
     neovim: OpenNeovimAdapter,
     browser: OpenBrowserAdapter,
@@ -47,7 +47,7 @@ def open_selection_in_window(
     session = session_from_state(state)
     backend = session_backend_for(session)
 
-    base_cwd = selection_base_cwd(state, source_cwd)
+    base_cwd = selection_base_cwd(state, window_cwd)
 
     syntactic = parse_visible_output_target(selection)
     if syntactic is None:

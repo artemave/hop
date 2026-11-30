@@ -21,7 +21,7 @@ For an ssh session, here is who runs where:
 | Kitty windows (the GUI) | host | One window per role, talking to a kitty session socket on the host. |
 | Shells, scripts, builds | remote | Spawned via `ssh host <cmd>` through the `interactive_prefix`. |
 | Neovim | remote | Hop launches nvim through `backend.inline()`, so it runs on the remote inside the local kitty pty. Local kitty IPC writes keystrokes into the ssh-tunneled pty — `:drop <path>` just works. |
-| File-existence checks (open-selection kitten) | remote | `hop.focused.paths_exist` runs `ssh host sh -c '<while-read>'` and reads the surviving paths off stdout. |
+| File-existence checks (open-selection kitten) | remote | `hop.focused.session_paths_exist` runs `ssh host sh -c '<while-read>'` and reads the surviving paths off stdout. |
 | Browser | host | The host browser is the GUI surface. `host_translate` rewrites `localhost` URLs so they point at the remote machine's reachable hostname. |
 
 **Implication:** your nvim config, plugins, LSP servers, treesitter parsers — all of these must exist on the *remote* machine, because that's where nvim runs. Sync your dotfiles to the remote (or use an installer like `lazy.nvim`'s lock-file restore on first launch). The same goes for any other role command (`bin/dev`, `bin/rails console`, etc.) — they execute on the remote.
