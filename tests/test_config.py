@@ -180,6 +180,26 @@ def test_load_global_config_rejects_empty_interactive_prefix(tmp_path: Path) -> 
         load_global_config(config_file)
 
 
+def test_load_global_config_trims_multiline_prefixes(tmp_path: Path) -> None:
+    config_file = write(
+        tmp_path / "config.toml",
+        """
+[backends.sandbox]
+interactive_prefix = '''
+  bwrap --ro-bind / / \\
+    --chdir {session_root}
+'''
+noninteractive_prefix = '''bwrap --ro-bind / /
+'''
+""",
+    )
+
+    (backend,) = load_global_config(config_file).backends
+
+    assert backend.interactive_prefix == "bwrap --ro-bind / / \\\n    --chdir {session_root}"
+    assert backend.noninteractive_prefix == "bwrap --ro-bind / /"
+
+
 # --- layout parsing ------------------------------------------------------
 
 

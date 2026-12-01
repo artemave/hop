@@ -755,8 +755,8 @@ def _parse_backend(name: str, table: dict[str, Any], *, source: Path) -> Backend
         teardown=_parse_command_steps(table, key="teardown", context=f"backend {name!r}", source=source),
         port_translate=_parse_command_steps(table, key="port_translate", context=f"backend {name!r}", source=source),
         host_translate=_parse_command_steps(table, key="host_translate", context=f"backend {name!r}", source=source),
-        interactive_prefix=_parse_command(table, key="interactive_prefix", context=f"backend {name!r}", source=source),
-        noninteractive_prefix=_parse_command(
+        interactive_prefix=_parse_prefix(table, key="interactive_prefix", context=f"backend {name!r}", source=source),
+        noninteractive_prefix=_parse_prefix(
             table,
             key="noninteractive_prefix",
             context=f"backend {name!r}",
@@ -908,6 +908,11 @@ def _parse_command(
         msg = f"{source}: {context} field {key!r} must not be empty"
         raise HopConfigError(msg)
     return value
+
+
+def _parse_prefix(table: dict[str, Any], *, key: str, context: str, source: Path) -> str | None:
+    value = _parse_command(table, key=key, context=context, source=source)
+    return None if value is None else value.strip()
 
 
 def _parse_command_steps(
