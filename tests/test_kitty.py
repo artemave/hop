@@ -188,7 +188,6 @@ def test_ensure_terminal_launches_os_window_when_role_is_missing() -> None:
                 "cwd": str(build_session().session_root),
                 "type": "os-window",
                 "keep_focus": False,
-                "allow_remote_control": True,
                 "window_title": "server",
                 "os_window_title": "server",
                 "os_window_class": "hop:server",
@@ -264,7 +263,7 @@ def test_ensure_terminal_bootstraps_session_kitty_when_socket_is_not_listening()
         "--class",
         "hop:shell",
         "--override",
-        "allow_remote_control=yes",
+        "allow_remote_control=socket-only",
         "--override",
         _cmd_events_watcher_override(),
         "--override",
@@ -360,7 +359,7 @@ def test_bootstrap_injects_extra_overrides_after_allow_remote_control() -> None:
     args, _env = launcher.calls[0]
     # allow_remote_control comes first, then the always-on watchers,
     # then the injected overrides, each as its own --override <value> pair.
-    tail = args[args.index("allow_remote_control=yes") + 1 :]
+    tail = args[args.index("allow_remote_control=socket-only") + 1 :]
     assert list(tail) == [
         "--override",
         _cmd_events_watcher_override(),
@@ -390,7 +389,7 @@ def test_bootstrap_with_no_extra_overrides_matches_plain_argv() -> None:
     args, _env = launcher.calls[0]
     assert args[-6:] == (
         "--override",
-        "allow_remote_control=yes",
+        "allow_remote_control=socket-only",
         "--override",
         _cmd_events_watcher_override(),
         "--override",

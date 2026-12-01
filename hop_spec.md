@@ -241,6 +241,8 @@ When `hop` is invoked without a controlling TTY (e.g. from vicinae's detached `s
 
 Each hop session corresponds to **one dedicated Kitty process**, listening on a deterministic Unix socket address derived from the session name: `unix:@hop-<session>`. The first hop command that needs a window for a session (typically bare `hop` — entering the session) bootstraps that Kitty process via `kitty --listen-on=… --directory=…` with hop's environment variables set. Every subsequent role-window for the session (`hop term --role server`, `hop run`, the `shell-N` ad-hoc spawns) goes via `kitty @ launch --type=os-window` to that same socket.
 
+The session's Kitty runs with `allow_remote_control=socket-only`, and hop launches its windows without kitty's per-window `allow_remote_control` (which would bypass that setting). Remote control commands written to a window's tty are refused, so nothing a window prints — a program in a container or on an ssh remote, or untrusted text `cat`-ed in a host shell — can drive Kitty. Only clients that can reach the socket can: hop itself, and `kitten @` in a host-side window, where kitty points `KITTY_LISTEN_ON` at it. The socket's directory, `${XDG_RUNTIME_DIR}/hop`, is never exposed to a backend. Hop's own kittens call `boss.call_remote_control` inside Kitty, which this setting doesn't gate.
+
 Consequences:
 
 - Killing the session's Kitty process tears down all of its windows in one go.

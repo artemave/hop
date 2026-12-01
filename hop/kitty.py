@@ -431,7 +431,7 @@ class KittyRemoteControlAdapter:
             "--class",
             _os_window_name(role),
             "--override",
-            "allow_remote_control=yes",
+            "allow_remote_control=socket-only",
             # Watcher on every window in this session's kitty: it logs shell
             # command start/stop events that `hop wait` blocks on.
             "--override",
@@ -623,7 +623,6 @@ class KittyRemoteControlAdapter:
             "cwd": str(session.session_root),
             "type": "os-window",
             "keep_focus": keep_focus,
-            "allow_remote_control": True,
             "window_title": role,
             "os_window_title": role,
             # `os_window_class` sets Sway's `app_id` on Wayland;
