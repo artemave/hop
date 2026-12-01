@@ -432,6 +432,7 @@ Two log files help when something goes wrong:
 In-depth guides live under [`docs/`](docs/):
 
 - [`docs/devcontainer.md`](docs/devcontainer.md) - step-by-step devcontainer backend setup and troubleshooting.
+- [`docs/bubblewrap.md`](docs/bubblewrap.md) - a backend that runs each session window in a bubblewrap sandbox.
 - [`docs/hop-ssh.md`](docs/hop-ssh.md) - running a session on a remote machine with `hop ssh`.
 - [`docs/vigun.md`](docs/vigun.md) - the `hop run` / `hop wait` contract behind the vigun editor integration.
 - [`docs/ssh.md`](docs/ssh.md) and [`docs/ssh-devcontainer.md`](docs/ssh-devcontainer.md) - the hand-wired ssh recipes that `hop ssh` supersedes.
