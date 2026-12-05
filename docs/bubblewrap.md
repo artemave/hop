@@ -26,7 +26,7 @@ shift
 exec bwrap --die-with-parent --unshare-pid --unshare-ipc \
   --ro-bind / / --dev /dev --proc /proc \
   --bind /tmp /tmp \
-  --tmpfs "$XDG_RUNTIME_DIR" \
+  --tmpfs "$XDG_RUNTIME_DIR" --unsetenv WAYLAND_DISPLAY --unsetenv DISPLAY \
   --overlay-src "$HOME" --tmp-overlay "$HOME" \
   --tmpfs "$HOME/.ssh" --tmpfs "$HOME/.gnupg" --tmpfs "$HOME/.aws" \
   --tmpfs "$HOME/.config/gh" --tmpfs "$HOME/.local/share/keyrings" \
@@ -106,6 +106,20 @@ A container backend runs one long-lived container that every window `exec`s into
 - **`/tmp` is the host's.** Pasting an image writes it to `/tmp/hop-paste-*.png` in one `bwrap` call and pastes the path into a window running in another. With a `--tmpfs /tmp` each call would get its own empty `/tmp` and the pasted path wouldn't exist. To keep `/tmp` private to the session, bind a per-session host directory there instead.
 - **Overlay writes are per window.** A file one window writes to `$HOME` outside the bound paths is invisible to the other windows, and it's gone when the window closes.
 - **Processes are per window.** `--unshare-pid` gives each window its own process namespace, so windows can't see or signal each other's processes.
+
+## Clipboard
+
+With the Wayland socket hidden, `wl-copy` and `wl-paste` can't reach the compositor. The script unsets `WAYLAND_DISPLAY` so tools stop trying it. It unsets `DISPLAY` too, so they don't fall back to `xclip` over the X11 socket, which is reachable but shouldn't be relied on (see [What the sandbox can still reach](#what-the-sandbox-can-still-reach)).
+
+That leaves OSC 52: an editor writes the clipboard as an escape code, and kitty applies it to the host clipboard. Point Neovim (0.11 or newer) at it when there's no display:
+
+```vim
+if empty($WAYLAND_DISPLAY) && empty($DISPLAY)
+  let g:clipboard = 'osc52'
+endif
+```
+
+Paste reads the clipboard over OSC 52 too, which needs `[clipboard].allow_read` (see [The terminal](#the-terminal)).
 
 ## The terminal
 
