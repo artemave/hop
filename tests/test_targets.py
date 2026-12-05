@@ -3,6 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Sequence
 
+import pytest
+
 from hop.backends import BackendFileNotFoundError, SessionBackend
 from hop.session import ProjectSession
 from hop.targets import (
@@ -381,6 +383,21 @@ def test_a_url_stops_at_the_padding_of_a_row_it_does_not_fill() -> None:
     text = "https://example.com\0\0\nnext"
 
     assert [m.selection for m in find_visible_output_targets(text)] == ["https://example.com", "next"]
+
+
+@pytest.mark.parametrize("punctuation", [".", ",", ";", ":", "!", "?", "..."])
+def test_a_url_leaves_out_trailing_punctuation(punctuation: str) -> None:
+    text = f"go to https://example.com/a.b{punctuation} next"
+
+    assert find_visible_output_targets(text)[2] == VisibleOutputMatch(
+        start=6, end=29, selection="https://example.com/a.b"
+    )
+
+
+def test_a_url_leaves_out_trailing_punctuation_wrapped_onto_the_next_row() -> None:
+    text = "https://example.com\r.\0\0\nnext"
+
+    assert find_visible_output_targets(text)[0] == VisibleOutputMatch(start=0, end=19, selection="https://example.com")
 
 
 def test_a_file_path_reads_on_across_a_soft_wrap_but_not_a_line_break() -> None:

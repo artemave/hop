@@ -18,10 +18,11 @@ if TYPE_CHECKING:
 # Screen text separates rows the way kitty's hints kitten does: ``\r`` after a
 # soft-wrapped row, ``\n`` after any other, and ``\0`` padding a row that
 # doesn't reach the last column. Like kitty's own URL matching, a URL reads on
-# across a row end it fills, and a file path only across a soft wrap.
+# across a row end it fills, and a file path only across a soft wrap. A URL
+# leaves out trailing punctuation, as in "see https://example.com.".
 VISIBLE_OUTPUT_TARGET_PATTERN = re.compile(
     r"""
-    (?P<url>https?://(?:[^\s\0<>"'`)\]}]|[\r\n](?=[^\s\0<>"'`)\]}]))+)
+    (?P<url>https?://(?:[^\s\0<>"'`)\]}]|[\r\n](?=[^\s\0<>"'`)\]}]))+(?<![.,;:!?\r\n]))
     |
     (?P<rails>Processing\s+[A-Z][A-Za-z0-9_:]*Controller\#[A-Za-z_][A-Za-z0-9_]*)
     |
