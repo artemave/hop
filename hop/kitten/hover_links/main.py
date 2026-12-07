@@ -358,6 +358,7 @@ _ACTIONS: dict[str, Callable[[Any, Any, str], None]] = {OPEN_ACTION: _open}
 
 
 def _open_clicked_url(boss: Any, window: Any, url: str, hyperlink_id: int, cwd: str) -> bool:
+    _want_preview(boss, None)
     clicked = action_for_clicked_url(url)
     if clicked is None:
         return False
