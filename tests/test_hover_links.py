@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import io
+import json
 import unicodedata
+from pathlib import Path
 
 import pytest
 
+from hop import cli
 from hop.hover_links import (
     EXISTENCE_TTL_SECONDS,
     MAX_CACHED_PATHS,
@@ -11,6 +15,7 @@ from hop.hover_links import (
     HoverLink,
     LinkPaint,
     PathExistence,
+    PathLookup,
     Row,
     ViewportLinks,
     action_for_clicked_url,
@@ -21,6 +26,8 @@ from hop.hover_links import (
     parse_hop_url,
     viewport_lines,
 )
+from hop.session import ProjectSession
+from hop.state import CommandBackendRecord, record_session
 from hop.window_cwd import WindowCwd
 
 
@@ -73,25 +80,27 @@ def draw(text: str, columns: int = 40, *, soft_wrap: bool = True) -> list[Row]:
     ]
 
 
-class PathsExist:
-    def __init__(self, existing: set[str]) -> None:
-        self.existing = existing
-        self.calls: list[tuple[list[str], str, WindowCwd]] = []
-
-    def __call__(self, candidates: list[str], session_name: str, window_cwd: WindowCwd) -> set[str]:
-        self.calls.append((candidates, session_name, window_cwd))
-        return set(candidates) & self.existing
-
-
 def show(viewport: ViewportLinks, *lines: list[Row], window_cwd: WindowCwd = WindowCwd()) -> None:
     """Show a viewport made of ``lines``, each a logical line's rows."""
 
     viewport.show(viewport_lines([row for line in lines for row in line]), session_name="demo", window_cwd=window_cwd)
 
 
+def look_up(existence: PathExistence, viewport: ViewportLinks, existing: set[str]) -> None:
+    """Record what a lookup of the viewport's pending candidates finds, the
+    way the watcher does once its helper exits."""
+
+    lookup = viewport.pending
+    if lookup is not None:
+        existence.record(lookup.candidates, set(lookup.candidates) & existing, lookup.session_name, lookup.window_cwd)
+    viewport.refresh()
+
+
 def resolved_links(existing: set[str], rows: list[Row]) -> list[HoverLink]:
-    viewport = ViewportLinks(PathExistence(PathsExist(existing)))
+    existence = PathExistence()
+    viewport = ViewportLinks(existence)
     show(viewport, rows)
+    look_up(existence, viewport, existing)
     return viewport.links_for(rows)
 
 
@@ -144,20 +153,45 @@ def test_a_full_row_continues_onto_a_row_that_does_not_start_blank() -> None:
 # --- viewport lookup -----------------------------------------------------------
 
 
-def test_showing_a_viewport_looks_up_the_links_of_each_line() -> None:
-    paths_exist = PathsExist({"app.rb", "lib.rb"})
-    viewport = ViewportLinks(PathExistence(paths_exist))
+def test_a_shown_viewport_leaves_candidates_of_unknown_existence_pending() -> None:
+    viewport = ViewportLinks(PathExistence())
     first = draw("app.rb gone.rb https://example.com")
     second = draw("lib.rb")
 
     show(viewport, first, second, window_cwd=WindowCwd(process="/work"))
+
+    assert viewport.links_for(first) == [HoverLink("https://example.com", (CellRange(0, 15, 33),))]
+    assert viewport.links_for(second) == []
+    assert viewport.pending == PathLookup("demo", WindowCwd(process="/work"), ("app.rb", "gone.rb", "lib.rb"))
+
+
+def test_refresh_links_the_candidates_a_lookup_found() -> None:
+    existence = PathExistence()
+    viewport = ViewportLinks(existence)
+    first = draw("app.rb gone.rb https://example.com")
+    second = draw("lib.rb")
+    show(viewport, first, second)
+
+    look_up(existence, viewport, {"app.rb", "lib.rb"})
 
     assert viewport.links_for(first) == [
         HoverLink("app.rb", (CellRange(0, 0, 5),)),
         HoverLink("https://example.com", (CellRange(0, 15, 33),)),
     ]
     assert viewport.links_for(second) == [HoverLink("lib.rb", (CellRange(0, 0, 5),))]
-    assert paths_exist.calls == [(["app.rb", "gone.rb", "lib.rb"], "demo", WindowCwd(process="/work"))]
+    assert viewport.pending is None
+
+
+def test_a_viewport_links_what_is_known_and_leaves_only_the_rest_pending() -> None:
+    existence = PathExistence()
+    existence.record(["a.rb", "b.rb"], {"a.rb"}, "demo", WindowCwd())
+    viewport = ViewportLinks(existence)
+    rows = draw("a.rb b.rb c.rb")
+
+    show(viewport, rows)
+
+    assert viewport.links_for(rows) == [HoverLink("a.rb", (CellRange(0, 0, 3),))]
+    assert viewport.pending == PathLookup("demo", WindowCwd(), ("c.rb",))
 
 
 def test_link_columns_account_for_wide_characters() -> None:
@@ -193,36 +227,29 @@ def test_a_file_path_stops_at_a_line_break_at_the_last_column() -> None:
     ]
 
 
-def test_an_unchanged_viewport_is_not_looked_up_again() -> None:
-    paths_exist = PathsExist(set())
-    viewport = ViewportLinks(PathExistence(paths_exist, ttl=0))
+def test_showing_an_unchanged_viewport_again_leaves_it_to_refresh() -> None:
+    existence = PathExistence()
+    viewport = ViewportLinks(existence)
+    rows = draw("a.rb")
+    show(viewport, rows)
+    existence.record(["a.rb"], {"a.rb"}, "demo", WindowCwd())
 
-    show(viewport, draw("a.rb"))
-    show(viewport, draw("a.rb"))
+    show(viewport, rows)
+    assert viewport.links_for(rows) == []
 
-    assert len(paths_exist.calls) == 1
+    viewport.refresh()
+    assert viewport.links_for(rows) == [HoverLink("a.rb", (CellRange(0, 0, 3),))]
 
 
-def test_the_same_viewport_is_looked_up_again_for_another_cwd() -> None:
-    paths_exist = PathsExist(set())
-    viewport = ViewportLinks(PathExistence(paths_exist))
-
+def test_the_same_viewport_is_pending_again_for_another_cwd() -> None:
+    existence = PathExistence()
+    viewport = ViewportLinks(existence)
     show(viewport, draw("app.rb"), window_cwd=WindowCwd(process="/a"))
+    look_up(existence, viewport, set())
+
     show(viewport, draw("app.rb"), window_cwd=WindowCwd(process="/b"))
 
-    assert [call[2] for call in paths_exist.calls] == [WindowCwd(process="/a"), WindowCwd(process="/b")]
-
-
-def test_a_failed_lookup_is_logged_and_settles_as_no_links(caplog: pytest.LogCaptureFixture) -> None:
-    def failing_paths_exist(candidates: list[str], session_name: str, window_cwd: WindowCwd) -> set[str]:
-        raise RuntimeError("ssh master gone")
-
-    viewport = ViewportLinks(PathExistence(failing_paths_exist))
-    rows = draw("app.rb")
-    show(viewport, rows)
-
-    assert viewport.links_for(rows) == []
-    assert "hover link lookup failed" in caplog.text
+    assert viewport.pending == PathLookup("demo", WindowCwd(process="/b"), ("app.rb",))
 
 
 # --- path existence ------------------------------------------------------------
@@ -236,52 +263,75 @@ class Clock:
         return self.now
 
 
-def test_existence_only_asks_about_paths_it_has_not_checked() -> None:
-    paths_exist = PathsExist({"a.rb"})
-    existence = PathExistence(paths_exist)
+def test_existence_tells_known_paths_from_unknown_ones() -> None:
+    existence = PathExistence()
+    existence.record(["a.rb", "b.rb"], {"a.rb"}, "demo", WindowCwd())
 
-    assert existence.existing(["a.rb", "b.rb"], "demo", WindowCwd()) == {"a.rb"}
-    assert existence.existing(["a.rb", "b.rb", "c.rb"], "demo", WindowCwd()) == {"a.rb"}
-
-    assert [call[0] for call in paths_exist.calls] == [["a.rb", "b.rb"], ["c.rb"]]
+    assert existence.known(["a.rb", "b.rb", "c.rb"], "demo", WindowCwd()) == ({"a.rb"}, ["c.rb"])
 
 
 def test_existence_is_remembered_per_session_and_cwd() -> None:
-    paths_exist = PathsExist(set())
-    existence = PathExistence(paths_exist)
+    existence = PathExistence()
+    existence.record(["a.rb"], {"a.rb"}, "demo", WindowCwd(process="/a"))
 
-    existence.existing(["a.rb"], "demo", WindowCwd(process="/a"))
-    existence.existing(["a.rb"], "demo", WindowCwd(process="/a", reported="/a/sub"))
-    existence.existing(["a.rb"], "other", WindowCwd(process="/a"))
-
-    assert len(paths_exist.calls) == 3
+    assert existence.known(["a.rb"], "demo", WindowCwd(process="/a", reported="/a/sub")) == (set(), ["a.rb"])
+    assert existence.known(["a.rb"], "other", WindowCwd(process="/a")) == (set(), ["a.rb"])
 
 
-def test_existence_is_checked_again_once_it_expires() -> None:
-    paths_exist = PathsExist(set())
+def test_existence_is_unknown_again_once_it_expires() -> None:
     clock = Clock()
-    existence = PathExistence(paths_exist, clock=clock)
-    existence.existing(["a.rb"], "demo", WindowCwd())
+    existence = PathExistence(clock=clock)
+    existence.record(["a.rb"], set(), "demo", WindowCwd())
 
     clock.now = EXISTENCE_TTL_SECONDS - 1
-    existence.existing(["a.rb"], "demo", WindowCwd())
-    assert len(paths_exist.calls) == 1
+    assert existence.known(["a.rb"], "demo", WindowCwd()) == (set(), [])
 
     clock.now = EXISTENCE_TTL_SECONDS
-    paths_exist.existing = {"a.rb"}
-    assert existence.existing(["a.rb"], "demo", WindowCwd()) == {"a.rb"}
-    assert len(paths_exist.calls) == 2
+    assert existence.known(["a.rb"], "demo", WindowCwd()) == (set(), ["a.rb"])
 
 
 def test_existence_starts_over_once_full() -> None:
-    paths_exist = PathsExist(set())
-    existence = PathExistence(paths_exist)
-    existence.existing([f"file-{index}" for index in range(MAX_CACHED_PATHS)], "demo", WindowCwd())
+    existence = PathExistence()
+    existence.record([f"file-{index}" for index in range(MAX_CACHED_PATHS)], set(), "demo", WindowCwd())
 
-    existence.existing(["one-more"], "demo", WindowCwd())
-    existence.existing(["file-0"], "demo", WindowCwd())
+    existence.record(["one-more"], set(), "demo", WindowCwd())
 
-    assert [call[0] for call in paths_exist.calls[1:]] == [["one-more"], ["file-0"]]
+    assert existence.known(["file-0", "one-more"], "demo", WindowCwd()) == (set(), ["file-0"])
+
+
+# --- the lookup helper -----------------------------------------------------------
+
+
+def _record_demo_session(tmp_path: Path, backend: CommandBackendRecord | None = None) -> Path:
+    project = tmp_path / "demo"
+    project.mkdir()
+    record_session(ProjectSession(session_root=project, session_name="demo", workspace_name="s:demo"), backend=backend)
+    return project
+
+
+def test_hop_paths_exist_writes_the_candidates_that_exist(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = _record_demo_session(tmp_path)
+    (project / "app.rb").write_text("")
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(["app.rb", "gone.rb"])))
+    write_path = tmp_path / "found.json"
+
+    assert cli.main(["__paths-exist", "demo", WindowCwd(process=str(project)).as_kitten_arg(), str(write_path)]) == 0
+
+    assert json.loads(write_path.read_text()) == ["app.rb"]
+
+
+def test_hop_paths_exist_fails_when_the_backend_lookup_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    broken = CommandBackendRecord(name="broken", interactive_prefix="false", noninteractive_prefix="false")
+    project = _record_demo_session(tmp_path, broken)
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(["app.rb"])))
+    write_path = tmp_path / "found.json"
+
+    assert cli.main(["__paths-exist", "demo", WindowCwd(process=str(project)).as_kitten_arg(), str(write_path)]) == 1
+
+    assert "paths_exist failed" in capsys.readouterr().err
+    assert not write_path.exists()
 
 
 # --- painting -----------------------------------------------------------------

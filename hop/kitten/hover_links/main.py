@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sys
@@ -39,10 +40,11 @@ if _HOP_PARENT not in sys.path:
     sys.path.insert(0, _HOP_PARENT)
 
 from hop.config import PreviewSettings  # noqa: E402
-from hop.focused import FilePreview, ImagePreview, session_file_preview, session_paths_exist  # noqa: E402
+from hop.focused import FilePreview, ImagePreview, session_file_preview  # noqa: E402
 from hop.hover_links import (  # noqa: E402
     OPEN_ACTION,
     PathExistence,
+    PathLookup,
     Row,
     ViewportLinks,
     action_for_clicked_url,
@@ -87,11 +89,10 @@ parse_launch_args = cast("Callable[[list[str]], tuple[Any, list[str]]]", _kitty_
 kitten_exe = cast("Callable[[], str]", _kitty_kitten_exe)
 launch = cast("Callable[[Any, Any, list[str]], Any]", _kitty_launch)
 
-_existence = PathExistence(
-    lambda candidates, session_name, window_cwd: session_paths_exist(
-        candidates, session_name=session_name, window_cwd=window_cwd
-    )
-)
+_existence = PathExistence()
+# One lookup per (session, cwd) at a time: a viewport scrolled on while it
+# runs is looked up once it's done, rather than a lookup per scrolled step.
+_path_lookups: set[tuple[str, WindowCwd]] = set()
 _viewports: dict[int, ViewportLinks] = {}
 _screen_texts: dict[int, tuple[WindowCwd, tuple[tuple[str, bool], ...]]] = {}
 _hovered_rows: dict[int, int] = {}
@@ -158,6 +159,47 @@ def _show_viewport(boss: Any, window: Any) -> None:
         session_name=session_name,
         window_cwd=window_cwd,
     )
+    _look_up_pending(boss, viewport)
+
+
+def _look_up_pending(boss: Any, viewport: ViewportLinks) -> None:
+    lookup = viewport.pending
+    if lookup is None or (lookup.session_name, lookup.window_cwd) in _path_lookups:
+        return
+    _path_lookups.add((lookup.session_name, lookup.window_cwd))
+    write_path = new_runtime_file()
+    boss.run_background_process(
+        [
+            shutil.which("hop") or "hop",
+            "__paths-exist",
+            lookup.session_name,
+            lookup.window_cwd.as_kitten_arg(),
+            str(write_path),
+        ],
+        stdin=json.dumps(lookup.candidates).encode(),
+        notify_on_death=partial(_on_paths_looked_up, boss, lookup, write_path),
+    )
+
+
+def _on_paths_looked_up(
+    boss: Any, lookup: PathLookup, write_path: Path, exit_status: int, error: Exception | None
+) -> None:
+    _path_lookups.discard((lookup.session_name, lookup.window_cwd))
+    # A failed lookup settles as "none exist" until they expire, so a dead
+    # backend isn't asked again on every scroll.
+    found: set[str] = (
+        set(json.loads(write_path.read_text(encoding="utf-8"))) if error is None and exit_status == 0 else set()
+    )
+    write_path.unlink(missing_ok=True)
+    _existence.record(lookup.candidates, found, lookup.session_name, lookup.window_cwd)
+    for window_id, viewport in _viewports.items():
+        window = boss.window_id_map[window_id]
+        _show_viewport(boss, window)
+        viewport.refresh()
+        _look_up_pending(boss, viewport)
+        # The window may have shrunk since the mouse last moved over it.
+        if _hovered_rows[window_id] < window.screen.lines:
+            _paint_hovered(boss, window)
 
 
 def _paint_hovered(boss: Any, window: Any) -> None:

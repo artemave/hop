@@ -8,12 +8,16 @@ from what that lookup found.
 
 from __future__ import annotations
 
-import logging
+import json
+import sys
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable, Protocol, Sequence
 from urllib.parse import quote, unquote
 
+from hop.errors import HopError
+from hop.focused import session_paths_exist
 from hop.targets import VisibleOutputMatch, existing_visible_output_targets_per_text
 from hop.window_cwd import WindowCwd
 
@@ -21,10 +25,6 @@ HOP_URL_PREFIX = "hop://"
 OPEN_ACTION = "open"
 MAX_CACHED_PATHS = 8192
 EXISTENCE_TTL_SECONDS = 30.0
-
-logger = logging.getLogger("hop.hover_links")
-
-SessionPathsExist = Callable[[list[str], str, WindowCwd], set[str]]
 
 
 class KittyLine(Protocol):
@@ -231,35 +231,46 @@ class PathExistence:
     """Which candidates exist, remembered per path across every window.
 
     A scrolled or redrawn viewport mostly repeats candidates it has already
-    shown, so only the unseen (or expired) ones cost a backend round trip.
+    shown, so only the unseen (or expired) ones need a lookup.
     """
 
     def __init__(
         self,
-        paths_exist: SessionPathsExist,
         *,
         ttl: float = EXISTENCE_TTL_SECONDS,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        self._paths_exist = paths_exist
         self._ttl = ttl
         self._clock = clock
         self._known: dict[_PathKey, tuple[bool, float]] = {}
 
-    def existing(self, candidates: list[str], session_name: str, window_cwd: WindowCwd) -> set[str]:
+    def known(self, candidates: Sequence[str], session_name: str, window_cwd: WindowCwd) -> tuple[set[str], list[str]]:
+        """The ``candidates`` known to exist, and those not known either way."""
+
         now = self._clock()
-        known: dict[str, bool] = {}
+        existing: set[str] = set()
+        unknown: list[str] = []
         for candidate in candidates:
             entry = self._known.get((session_name, window_cwd, candidate))
-            if entry is not None and now - entry[1] < self._ttl:
-                known[candidate] = entry[0]
-        unknown = [candidate for candidate in candidates if candidate not in known]
-        found: set[str] = self._paths_exist(unknown, session_name, window_cwd) if unknown else set()
-        if len(self._known) + len(unknown) > MAX_CACHED_PATHS:
+            if entry is None or now - entry[1] >= self._ttl:
+                unknown.append(candidate)
+            elif entry[0]:
+                existing.add(candidate)
+        return existing, unknown
+
+    def record(self, candidates: Sequence[str], found: set[str], session_name: str, window_cwd: WindowCwd) -> None:
+        now = self._clock()
+        if len(self._known) + len(candidates) > MAX_CACHED_PATHS:
             self._known.clear()
-        for candidate in unknown:
+        for candidate in candidates:
             self._known[(session_name, window_cwd, candidate)] = (candidate in found, now)
-        return {candidate for candidate, exists in known.items() if exists} | found
+
+
+@dataclass(frozen=True, slots=True)
+class PathLookup:
+    session_name: str
+    window_cwd: WindowCwd
+    candidates: tuple[str, ...]
 
 
 _ViewportKey = tuple[str, WindowCwd, tuple[str, ...]]
@@ -269,20 +280,28 @@ class ViewportLinks:
     """One window's visible targets.
 
     ``show`` hands over the viewport's logical lines whenever they may have
-    changed, and looks them up unless they are the ones already shown.
+    changed. A candidate whose existence isn't known yet stays unlinked and
+    is left in ``pending``; once a lookup has recorded it, ``refresh`` links
+    it.
     """
 
     def __init__(self, existence: PathExistence) -> None:
         self._existence = existence
         self._shown: _ViewportKey | None = None
         self._resolved: dict[str, list[VisibleOutputMatch]] = {}
+        self.pending: PathLookup | None = None
 
     def show(self, lines: Sequence[str], *, session_name: str, window_cwd: WindowCwd) -> None:
         key = (session_name, window_cwd, tuple(lines))
         if key == self._shown:
             return
         self._shown = key
-        self._resolved = self._resolve(key)
+        self._resolve(key)
+
+    def refresh(self) -> None:
+        if self.pending is not None:
+            assert self._shown is not None
+            self._resolve(self._shown)
 
     def links_for(self, rows: Sequence[Row]) -> list[HoverLink]:
         """The links of a logical line of the shown viewport.
@@ -297,18 +316,35 @@ class ViewportLinks:
             for match in self._resolved[text]
         ]
 
-    def _resolve(self, key: _ViewportKey) -> dict[str, list[VisibleOutputMatch]]:
+    def _resolve(self, key: _ViewportKey) -> None:
         session_name, window_cwd, lines = key
-        try:
-            per_line = existing_visible_output_targets_per_text(
-                lines, lambda candidates: self._existence.existing(candidates, session_name, window_cwd)
-            )
-        except Exception:
-            # Settling as "no links" keeps a dead backend (e.g. a gone ssh
-            # master) from being retried on every mouse move over this viewport.
-            logger.exception("hover link lookup failed for %r", key)
-            return dict.fromkeys(lines, [])
-        return dict(zip(lines, per_line, strict=True))
+        unknown: list[str] = []
+
+        def known_to_exist(candidates: list[str]) -> set[str]:
+            existing, missing = self._existence.known(candidates, session_name, window_cwd)
+            unknown.extend(missing)
+            return existing
+
+        per_line = existing_visible_output_targets_per_text(lines, known_to_exist)
+        self._resolved = dict(zip(lines, per_line, strict=True))
+        self.pending = PathLookup(session_name, window_cwd, tuple(unknown)) if unknown else None
+
+
+def run_paths_exist_helper(*, session_name: str, window_cwd: str, write_path: str) -> int:
+    """Write the JSON list of which candidates, a JSON list on stdin, exist
+    in the session, resolved from the window cwd ``WindowCwd.as_kitten_arg``
+    encoded. Exits ``1`` when the backend lookup fails."""
+
+    candidates: list[str] = json.load(sys.stdin)
+    try:
+        found = session_paths_exist(
+            candidates, session_name=session_name, window_cwd=WindowCwd.from_kitten_arg(window_cwd)
+        )
+    except HopError as error:
+        print(f"hop hover links: {error}", file=sys.stderr)
+        return 1
+    Path(write_path).write_text(json.dumps(sorted(found)), encoding="utf-8")
+    return 0
 
 
 def viewport_lines(rows: Sequence[Row]) -> list[str]:

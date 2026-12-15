@@ -208,6 +208,14 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         return run_link_preview_helper(session_name=args[1], url=args[2], write_path=args[3])
 
+    # Internal entrypoint: the hover-links watcher launches `hop __paths-exist
+    # <session> <window-cwd> <write-path>` via kitty's `run_background_process`,
+    # so a backend round trip never blocks the kitty boss thread.
+    if args[:1] == ["__paths-exist"]:
+        from hop.hover_links import run_paths_exist_helper
+
+        return run_paths_exist_helper(session_name=args[1], window_cwd=args[2], write_path=args[3])
+
     if args[:1] == ["__trust-prompt"]:
         from hop import trust_prompt
 
