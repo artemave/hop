@@ -28,11 +28,11 @@ This alone has a few practical consequences:
 - **Remote sessions over ssh** - run any of those backends on a remote machine with `hop ssh`; the same project config drives it whether you're local or remote.
 - **Layouts** - configure certain projects to start with extra windows (e.g. "server" or "console" for rails).
 - **Vicinae-driven workflow** - sessions, windows, and switches surface as direct entries in the launcher's main search, turning hop into a true "zero new key bindings" solution.
-- **Scriptable** - everything Vicinae dispatches to is also a `hop` CLI subcommand.
+- **Scriptable** - comprehensive cli allows powerful automations (e.g. send test command from neovim to a "test" window).
 
 ## Why does this exist?
 
-hop started from a frustration: every project I work on accumulates browser tabs, while tmux sessions can only contain terminals. This really started getting out of hand once coding agents took hold.
+hop started from a frustration: every project I work on accumulates browser tabs, while tmux sessions can only contain terminals.
 
 On top of that, I've started doing more work in sandboxed environments, and tmux isn't great at managing sessions across different environments - it wants a tmux server everywhere.
 
