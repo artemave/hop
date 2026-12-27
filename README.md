@@ -9,9 +9,9 @@ https://github.com/user-attachments/assets/e20d8280-6a7e-4a13-ab6d-9540b74498ac
 
 </details>
 
-Each project gets its own **hop session** - a dedicated Sway workspace identified by its working directory, holding the editor, terminals, and browser. hop also takes care of session lifecycle (prepare, teardown).
+Each project gets its own **hop session** - a dedicated Sway workspace identified by its working directory, holding the editor, terminals, and browser. hop also takes care of optional session lifecycle (prepare, teardown).
 
-A hop session is conceptually similar to a tmux session, but with a fundamental difference: window management is left to the actual system window manager.
+A hop session is conceptually similar to a tmux session, but with a fundamental difference: window management is left to the actual system window manager (sway).
 
 This alone has a few practical consequences:
 
@@ -24,7 +24,7 @@ This alone has a few practical consequences:
 - **Session terminals start in the session directory** - spawn a shell anywhere in a session and it's already `cd`-ed into the session root.
 - **Dedicated session browser** - to keep project-specific pages close to home.
 - **Dedicated editor** - (Neovim by default) receives "open file from terminal output" sent via bundled Kitty plugin.
-- **Pluggable backends** - shells and editor can run on the host, inside a Docker container, or anywhere describable as a chain of commands - without changing how you drive the session.
+- **Pluggable backends** - shells and editor can run on the host, inside a Docker container, or anywhere describable as a chain of commands (bubblewrap, firejail, etc.) - without changing how you drive the session.
 - **Remote sessions over ssh** - run any of those backends on a remote machine with `hop ssh`; the same project config drives it whether you're local or remote.
 - **Layouts** - configure certain projects to start with extra windows (e.g. "server" or "console" for rails).
 - **Vicinae-driven workflow** - sessions, windows, and switches surface as direct entries in the launcher's main search, turning hop into a true "zero new key bindings" solution.
